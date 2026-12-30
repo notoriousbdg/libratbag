@@ -268,22 +268,21 @@ hidpp20drv_read_button_8100(struct ratbag_button *button)
 	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_MACRO);
 }
 
-/* Maps our button indices to the button's position in the onboard profile.
- * The indices follow the numbering in Piper's G602 SVG, which isn't in the
- * order of the button names.
+/* Maps our button indices, which follow the numbering in Piper's G602 SVG,
+ * to the button's position in the onboard profile.
  */
 static const uint8_t hidpp20drv_g602_button_slots[HIDPP20_G602_NUM_BUTTONS] = {
-	[0] = 0,	/* left */
-	[1] = 1,	/* right */
-	[2] = 2,	/* middle */
-	[5] = 3,	/* G4 */
-	[4] = 4,	/* G5 */
-	[3] = 5,	/* G6 */
-	[8] = 6,	/* G7 */
-	[7] = 7,	/* G8 */
-	[6] = 8,	/* G9 */
-	[10] = 9,	/* G10 */
-	[9] = 10,	/* G11 */
+	0,	/* left */
+	1,	/* right */
+	2,	/* middle */
+	5,	/* G6 */
+	4,	/* G5 */
+	3,	/* G4 */
+	8,	/* G9 */
+	7,	/* G8 */
+	6,	/* G7 */
+	10,	/* G11 */
+	9,	/* G10 */
 };
 
 static struct hidpp20_g602_button *
