@@ -268,10 +268,73 @@ hidpp20drv_read_button_8100(struct ratbag_button *button)
 	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_MACRO);
 }
 
+/* Maps our button indices, which follow the numbering in Piper's G602 SVG,
+ * to the button's position in the onboard profile.
+ */
+static const uint8_t hidpp20drv_g602_button_slots[HIDPP20_G602_NUM_BUTTONS] = {
+	0,	/* left */
+	1,	/* right */
+	2,	/* middle */
+	5,	/* G6 */
+	4,	/* G5 */
+	3,	/* G4 */
+	8,	/* G9 */
+	7,	/* G8 */
+	6,	/* G7 */
+	10,	/* G11 */
+	9,	/* G10 */
+};
+
+static struct hidpp20_g602_button *
+hidpp20drv_get_g602_button(struct ratbag_button *button)
+{
+	struct hidpp20drv_data *drv_data = ratbag_get_drv_data(button->profile->device);
+
+	if (!(drv_data->capabilities & HIDPP_CAP_G602_8080) ||
+	    button->index >= HIDPP20_G602_NUM_BUTTONS)
+		return NULL;
+
+	return &drv_data->g602_profile->profile.buttons[hidpp20drv_g602_button_slots[button->index]];
+}
+
+static void
+hidpp20drv_read_button_8080(struct ratbag_button *button)
+{
+	struct ratbag_device *device = button->profile->device;
+	const struct hidpp20_g602_button *mapping = hidpp20drv_get_g602_button(button);
+	unsigned int key;
+
+	if (!mapping)
+		return;
+
+	button->action.type = RATBAG_BUTTON_ACTION_TYPE_UNKNOWN;
+
+	if (mapping->button > HIDPP20_G602_MAX_MOUSE_BUTTON) {
+		log_debug(device->ratbag,
+			  "button %d has unknown special function 0x%02x\n",
+			  button->index, mapping->button);
+	} else if (mapping->button) {
+		button->action.type = RATBAG_BUTTON_ACTION_TYPE_BUTTON;
+		button->action.action.button = mapping->button;
+	} else if (mapping->key) {
+		key = ratbag_hidraw_get_keycode_from_keyboard_usage(device, mapping->key);
+		if (key != KEY_RESERVED)
+			ratbag_button_macro_new_from_keycode(button, key, mapping->modifiers);
+	} else if (!mapping->modifiers) {
+		button->action.type = RATBAG_BUTTON_ACTION_TYPE_NONE;
+	}
+
+	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_NONE);
+	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_BUTTON);
+	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_KEY);
+	ratbag_button_enable_action_type(button, RATBAG_BUTTON_ACTION_TYPE_MACRO);
+}
+
 static void
 hidpp20drv_read_button(struct ratbag_button *button)
 {
 	hidpp20drv_read_button_1b04(button);
+	hidpp20drv_read_button_8080(button);
 	hidpp20drv_read_button_8100(button);
 }
 
@@ -612,6 +675,48 @@ hidpp20drv_update_button_8100(struct ratbag_button *button)
 }
 
 static int
+hidpp20drv_update_button_8080(struct ratbag_button *button)
+{
+	struct ratbag_device *device = button->profile->device;
+	struct hidpp20_g602_button *mapping = hidpp20drv_get_g602_button(button);
+	const struct ratbag_button_action *action = &button->action;
+	struct hidpp20_g602_button new_mapping = { 0 };
+	unsigned int key = KEY_RESERVED, modifiers = 0;
+
+	if (!mapping)
+		return -ENOTSUP;
+
+	switch (action->type) {
+	case RATBAG_BUTTON_ACTION_TYPE_NONE:
+		break;
+	case RATBAG_BUTTON_ACTION_TYPE_BUTTON:
+		if (action->action.button < 1 ||
+		    action->action.button > HIDPP20_G602_MAX_MOUSE_BUTTON)
+			return -EINVAL;
+		new_mapping.button = action->action.button;
+		break;
+	case RATBAG_BUTTON_ACTION_TYPE_KEY:
+	case RATBAG_BUTTON_ACTION_TYPE_MACRO:
+		if (action->type == RATBAG_BUTTON_ACTION_TYPE_KEY)
+			key = action->action.key;
+		else if (ratbag_action_keycode_from_macro(action, &key, &modifiers) != 1)
+			return -EINVAL;
+
+		new_mapping.modifiers = modifiers;
+		new_mapping.key = ratbag_hidraw_get_keyboard_usage_from_keycode(device, key);
+		if (!new_mapping.key)
+			return -EINVAL;
+		break;
+	default:
+		return -ENOTSUP;
+	}
+
+	*mapping = new_mapping;
+
+	return 0;
+}
+
+static int
 hidpp20drv_update_button(struct ratbag_button *button)
 {
 	struct ratbag_device *device = button->profile->device;
@@ -619,6 +724,9 @@ hidpp20drv_update_button(struct ratbag_button *button)
 
 	if (drv_data->capabilities & HIDPP_CAP_ONBOARD_PROFILES_8100)
 		return hidpp20drv_update_button_8100(button);
+
+	if (drv_data->capabilities & HIDPP_CAP_G602_8080)
+		return hidpp20drv_update_button_8080(button);
 
 	if (drv_data->capabilities & HIDPP_CAP_BUTTON_KEY_1b04)
 		return hidpp20drv_update_button_1b04(button);
@@ -1411,6 +1519,9 @@ hidpp20drv_init_feature(struct ratbag_device *device, uint16_t feature)
 	}
 	case HIDPP_PAGE_G602_ONBOARD_PROFILE: {
 		log_debug(ratbag, "device has G602 onboard profile\n");
+		/* the DPI stages need the range read from the sensor in 0x2201 */
+		if (!drv_data->num_sensors)
+			return 0;
 		union hidpp20_g602_onboard_profile *profile = zalloc(sizeof(*profile));
 		rc = hidpp20_g602_read_profile(drv_data->dev, profile->data);
 		if (rc < 0) {
@@ -1420,6 +1531,7 @@ hidpp20drv_init_feature(struct ratbag_device *device, uint16_t feature)
 		drv_data->g602_profile = profile;
 		drv_data->capabilities |= HIDPP_CAP_G602_8080;
 		drv_data->num_resolutions = 5;
+		drv_data->num_buttons = HIDPP20_G602_NUM_BUTTONS;
 		break;
 	}
 	case HIDPP_PAGE_SPECIAL_KEYS_BUTTONS: {

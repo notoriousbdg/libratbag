@@ -581,11 +581,22 @@ enum hidpp20_color_led_zone_effect {
 
 #define HIDPP_PAGE_G602_ONBOARD_PROFILE		0x8080
 #define HIDPP20_G602_PROFILE_SIZE		45
+#define HIDPP20_G602_NUM_BUTTONS		11
+#define HIDPP20_G602_MAX_MOUSE_BUTTON		5
 
 int hidpp20_g602_read_profile(struct hidpp20_device *device, uint8_t *profile);
 int hidpp20_g602_write_profile(struct hidpp20_device *device, const uint8_t *profile);
 int hidpp20_g602_get_active_dpi_stage(struct hidpp20_device *device);
 int hidpp20_g602_set_active_dpi_stage(struct hidpp20_device *device, uint8_t stage);
+
+/* If button is 0, the button sends modifiers + key, or nothing if both are 0.
+ * 1 to 5 are mouse buttons, higher values are special functions.
+ */
+struct hidpp20_g602_button {
+	uint8_t button;
+	uint8_t modifiers;	/* HID modifier bits */
+	uint8_t key;		/* HID keyboard usage */
+} __attribute__((packed));
 
 union hidpp20_g602_onboard_profile {
 	uint8_t data[HIDPP20_G602_PROFILE_SIZE];
@@ -595,10 +606,9 @@ union hidpp20_g602_onboard_profile {
 		uint8_t reserved1;
 		uint8_t dpi_shift;
 		uint8_t stages[5];
-		uint8_t reserved2;
-		uint8_t tail[5];
-		uint8_t chunk2[15];
-		uint8_t chunk3[15];
+		/* left, right, middle, G4 to G11 */
+		struct hidpp20_g602_button buttons[HIDPP20_G602_NUM_BUTTONS];
+		uint8_t padding[3];
 	} __attribute__((packed)) profile;
 };
 _Static_assert(sizeof(union hidpp20_g602_onboard_profile) == HIDPP20_G602_PROFILE_SIZE, "Invalid size");
