@@ -1797,6 +1797,8 @@ int hidpp20_adjustable_report_rate_set_report_rate(struct hidpp20_device *device
 #define CMD_G602_ONBOARD_PROFILE_GET_ACTIVE_STAGE	0x50
 #define CMD_G602_ONBOARD_PROFILE_SET_ACTIVE_STAGE	0x60
 #define HIDPP20_G602_CHUNK_DATA_SIZE			15
+#define HIDPP20_G602_SAVE_POLL_MS			250
+#define HIDPP20_G602_SAVE_POLL_COUNT			12
 
 int
 hidpp20_g602_read_profile(struct hidpp20_device *device, uint8_t *profile)
@@ -1848,10 +1850,17 @@ hidpp20_g602_read_profile(struct hidpp20_device *device, uint8_t *profile)
 int
 hidpp20_g602_write_profile(struct hidpp20_device *device, const uint8_t *profile)
 {
+	uint8_t current[HIDPP20_G602_PROFILE_SIZE];
 	int rc;
 	uint8_t feature_index = hidpp_root_get_feature_idx(device, HIDPP_PAGE_G602_ONBOARD_PROFILE);
 	if (feature_index == 0)
 		return -ENOTSUP;
+
+	rc = hidpp20_g602_read_profile(device, current);
+	if (rc)
+		return rc;
+	if (memcmp(current, profile, sizeof(current)) == 0)
+		return 0;
 
 	union hidpp20_message begin_msg = {
 		.msg.report_id = REPORT_ID_LONG,
@@ -1897,7 +1906,19 @@ hidpp20_g602_write_profile(struct hidpp20_device *device, const uint8_t *profile
 	if (rc)
 		return rc;
 
-	return 0;
+	/* The device acknowledges the commit before it has saved the profile.
+	 * Until then it returns the old profile or ERR_LOGITECH_INTERNAL, so
+	 * wait for the new one to show up.
+	 */
+	for (i = 0; i < HIDPP20_G602_SAVE_POLL_COUNT; i++) {
+		msleep(HIDPP20_G602_SAVE_POLL_MS);
+		if (hidpp20_g602_read_profile(device, current) == 0 &&
+		    memcmp(current, profile, sizeof(current)) == 0)
+			return 0;
+	}
+
+	hidpp_log_error(&device->base, "hidpp20: the G602 did not save the profile\n");
+	return -EIO;
 }
 
 int
